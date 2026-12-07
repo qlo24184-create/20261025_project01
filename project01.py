@@ -1,6 +1,12 @@
 from pathlib import Path
+import altair as alt
 import pandas as pd
 import streamlit as st
+
+# 生活美學柔和配色（暖杏、鼠尾草綠、陶土粉、霧藍、奶油沙）
+AESTHETIC_PALETTE = ["#7A9E9F", "#D98A6C", "#8FA98B", "#C9A86A", "#9B89B3", "#6D8BA3"]
+ACCENT_PRIMARY = "#6D8BA3"
+ACCENT_SECONDARY = "#D98A6C"
 
 DATA_DIR = Path(__file__).parent / "data" / "raw"
 
@@ -94,6 +100,29 @@ def format_pct_delta(current: float, previous: float) -> str | None:
         return None
     pct = ((current - previous) / previous) * 100
     return f"{pct:+.1f}%（較前一期）"
+
+
+def horizontal_y_axis(title: str, fmt: str = ",.0f") -> alt.Axis:
+    """讓 Y 軸標籤與軸標題都維持水平橫向排列。"""
+    return alt.Axis(
+        title=title,
+        titleAngle=0,
+        titleAlign="left",
+        titleX=0,
+        titleY=-10,
+        labelAngle=0,
+        format=fmt,
+    )
+
+
+def horizontal_x_axis(title: str, fmt: str = ",.0f") -> alt.Axis:
+    """讓 X 軸標籤與軸標題維持水平橫向排列。"""
+    return alt.Axis(
+        title=title,
+        titleAngle=0,
+        labelAngle=0,
+        format=fmt,
+    )
 
 
 def main() -> None:
@@ -226,12 +255,33 @@ def main() -> None:
         )
         st.caption(f"每位客戶平均下單：{avg_orders_per_cust:.1f} 筆")
 
-    # 圖表區：營收趨勢 & 各類商品營收（中文化標籤）
+    # 圖表區：營收趨勢 & 各類商品營收（X 軸與 Y 軸皆維持橫向）
     left, right = st.columns(2)
     with left:
         st.subheader("營收趨勢")
-        daily_revenue = filtered.groupby("order_day", observed=True)["revenue"].sum()
-        st.line_chart(daily_revenue, y_label="營收")
+        daily_df = (
+            filtered.groupby("order_day", as_index=False, observed=True)["revenue"]
+            .sum()
+            .sort_values("order_day")
+        )
+        trend_chart = (
+            alt.Chart(daily_df)
+            .mark_line(color=ACCENT_PRIMARY, strokeWidth=2.4)
+            .encode(
+                x=alt.X(
+                    "order_day:T",
+                    axis=alt.Axis(title="日期", labelAngle=0, titleAngle=0, format="%Y/%m"),
+                ),
+                y=alt.Y("revenue:Q", axis=horizontal_y_axis("營收")),
+                tooltip=[
+                    alt.Tooltip("order_day:T", title="日期", format="%Y-%m-%d"),
+                    alt.Tooltip("revenue:Q", title="營收 (NT$)", format=",.2f"),
+                ],
+            )
+            .properties(height=300)
+            .configure_view(stroke=None)
+        )
+        st.altair_chart(trend_chart, use_container_width=True)
 
     with right:
         st.subheader("各類商品營收")
@@ -239,12 +289,38 @@ def main() -> None:
         cat_temp["商品類別"] = cat_temp["category"].map(
             lambda x: CATEGORY_LABELS.get(str(x), str(x))
         )
-        category_revenue = (
-            cat_temp.groupby("商品類別", observed=True)["revenue"]
+        category_df = (
+            cat_temp.groupby("商品類別", as_index=False, observed=True)["revenue"]
             .sum()
-            .sort_values(ascending=False)
+            .sort_values("revenue", ascending=False)
         )
-        st.bar_chart(category_revenue, y_label="營收")
+        cat_chart = (
+            alt.Chart(category_df)
+            .mark_bar(cornerRadiusEnd=6, color=AESTHETIC_PALETTE[0])
+            .encode(
+                x=alt.X("revenue:Q", axis=horizontal_x_axis("營收")),
+                y=alt.Y(
+                    "商品類別:N",
+                    sort="-x",
+                    axis=alt.Axis(
+                        title="商品類別",
+                        titleAngle=0,
+                        titleAlign="left",
+                        titleX=0,
+                        titleY=-10,
+                        labelAngle=0,
+                        labelLimit=240,
+                    ),
+                ),
+                tooltip=[
+                    alt.Tooltip("商品類別:N", title="商品類別"),
+                    alt.Tooltip("revenue:Q", title="營收 (NT$)", format=",.2f"),
+                ],
+            )
+            .properties(height=300)
+            .configure_view(stroke=None)
+        )
+        st.altair_chart(cat_chart, use_container_width=True)
 
     # 客群分析：摘要 + 營收與客單對比圖表 + 明細表
     st.subheader("客群分析")
@@ -289,14 +365,80 @@ def main() -> None:
     seg_left, seg_right = st.columns(2)
     with seg_left:
         st.caption("各客群營收對比")
-        st.bar_chart(segment_summary.set_index("客群")["營收"], y_label="營收")
+        seg_rev_chart = (
+            alt.Chart(segment_summary)
+            .mark_bar(cornerRadiusEnd=6, color=ACCENT_PRIMARY)
+            .encode(
+                x=alt.X("營收:Q", axis=horizontal_x_axis("營收")),
+                y=alt.Y(
+                    "客群:N",
+                    sort=None,
+                    axis=alt.Axis(
+                        title="客戶分群",
+                        titleAngle=0,
+                        titleAlign="left",
+                        titleX=0,
+                        titleY=-10,
+                        labelAngle=0,
+                        labelLimit=200,
+                    ),
+                ),
+                tooltip=[
+                    alt.Tooltip("客群:N", title="客群"),
+                    alt.Tooltip("營收:Q", title="營收 (NT$)", format=",.2f"),
+                    alt.Tooltip("營收佔比(%):Q", title="營收佔比 (%)", format=".1f"),
+                ],
+            )
+            .properties(height=280)
+            .configure_view(stroke=None)
+        )
+        st.altair_chart(seg_rev_chart, use_container_width=True)
 
     with seg_right:
         st.caption("各客群平均訂單金額 vs. 每位顧客平均消費")
-        st.bar_chart(
-            segment_summary.set_index("客群")[["平均訂單金額", "每位顧客平均消費"]],
-            y_label="金額 (NT$)",
+        melted_seg = segment_summary.melt(
+            id_vars=["客群"],
+            value_vars=["平均訂單金額", "每位顧客平均消費"],
+            var_name="指標類型",
+            value_name="金額",
         )
+        seg_aov_chart = (
+            alt.Chart(melted_seg)
+            .mark_bar(cornerRadiusEnd=4)
+            .encode(
+                x=alt.X("金額:Q", axis=horizontal_x_axis("金額 (NT$)")),
+                y=alt.Y(
+                    "客群:N",
+                    sort=None,
+                    axis=alt.Axis(
+                        title="客戶分群",
+                        titleAngle=0,
+                        titleAlign="left",
+                        titleX=0,
+                        titleY=-10,
+                        labelAngle=0,
+                        labelLimit=200,
+                    ),
+                ),
+                yOffset="指標類型:N",
+                color=alt.Color(
+                    "指標類型:N",
+                    title="指標類型",
+                    scale=alt.Scale(
+                        domain=["平均訂單金額", "每位顧客平均消費"],
+                        range=[ACCENT_PRIMARY, ACCENT_SECONDARY],
+                    ),
+                ),
+                tooltip=[
+                    alt.Tooltip("客群:N", title="客群"),
+                    alt.Tooltip("指標類型:N", title="指標類型"),
+                    alt.Tooltip("金額:Q", title="金額 (NT$)", format=",.2f"),
+                ],
+            )
+            .properties(height=280)
+            .configure_view(stroke=None)
+        )
+        st.altair_chart(seg_aov_chart, use_container_width=True)
 
     display_cols = [
         "客群",
@@ -321,6 +463,10 @@ def main() -> None:
         use_container_width=True,
         hide_index=True,
     )
+
+
+if __name__ == "__main__":
+    main()
 
 
 if __name__ == "__main__":
